@@ -1,0 +1,21 @@
+[Unit]
+Description=Awesome Fretboard audio API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fretboard
+Group=fretboard
+WorkingDirectory=/srv/awesome-fretboard/api
+EnvironmentFile=/etc/awesome-fretboard/api.env
+ExecStart=/usr/bin/node dist/main.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
