@@ -181,6 +181,13 @@ bucket attached to the instance.
 4. From your machine, build and ship:
    `DEPLOY_HOST=ubuntu@<ip> SITE_DOMAIN=<domain> deploy/deploy.sh`.
 
+[`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml) runs the API
+and web checks on pull requests and pushes, and runs `deploy/deploy.sh` after
+they pass on `main`. It uses the `production` environment: secrets
+`DEPLOY_SSH_KEY` (a dedicated private key authorized on the server) and
+`DEPLOY_KNOWN_HOSTS` (`ssh-keyscan <ip>` output), and variables `DEPLOY_HOST`
+and `SITE_DOMAIN`. Git LFS objects are cached between runs.
+
 ## Third-party licenses
 
 alphaTab is MPL-2.0; Three.js and the React Three packages have their respective
