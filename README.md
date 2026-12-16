@@ -26,16 +26,17 @@ npm ci
 npm run start:dev
 ```
 
-The API listens on http://localhost:3001. Its default soundfont path is
-`api/assets/MuseScore_General_Lite.sf3.wasm`; set `SF2_SOUNDFONT_PATH` to an absolute
-path if the asset is stored elsewhere. Set `CORS_ORIGINS` to a comma-separated
+The API listens on http://localhost:3001. For **Virtual sounds**, it uses
+`api/assets/Realistic_Soundfont_V2_Libre_V1.sf2` by default. Set `SF2_SOUNDFONT_PATH` to
+override this with an absolute path. Set `CORS_ORIGINS` to a comma-separated
 list of allowed web-app origins when deploying. Set
 `NEXT_PUBLIC_AUDIO_API_URL` in the web app to override the default
 `http://localhost:3001/v1` API base URL.
 
-Virtual sounds uploads a score when it isn't already cached and requests one
-MP3 per track. The API keeps scores and stems in bounded, temporary memory
-caches. Set `AUDIO_STORE_DIR=.audio-cache` (development) or
+Virtual sounds uploads a score when it isn't already cached and streams one
+MP3 per track. Scores with more than six tracks share a connection so every
+track can buffer together. The API keeps scores and stems in bounded,
+temporary memory caches. Set `AUDIO_STORE_DIR=.audio-cache` (development) or
 `AUDIO_STORE_BUCKET` (production) to also persist them so they survive
 restarts. See the [API documentation](./api/README.md) for limits and
 configuration.
@@ -180,6 +181,8 @@ bucket attached to the instance.
    Settings live in `/etc/awesome-fretboard/api.env`.
 4. From your machine, build and ship:
    `DEPLOY_HOST=ubuntu@<ip> SITE_DOMAIN=<domain> deploy/deploy.sh`.
+   The deploy script ships the hydrated Realistic `.sf2` from Git LFS, not the
+   compressed archive.
 
 [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml) runs the API
 and web checks on pull requests and pushes, and runs `deploy/deploy.sh` after
@@ -195,5 +198,5 @@ open-source licenses. `js-synthesizer` is BSD-3-Clause and its bundled
 FluidSynth WebAssembly library is LGPL-2.1; retain the license notices supplied
 with the package when distributing the API. The copied alphaTab directory
 includes its license and the separate font and soundfont notices.
-Retain the applicable MuseScore General Lite and LAME license notices when
-distributing the API or its soundfont.
+Retain the applicable SoundFont and LAME license notices when distributing
+the API or its SoundFonts.

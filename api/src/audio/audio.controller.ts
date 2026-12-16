@@ -21,6 +21,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import { createHash } from 'node:crypto';
 import type { Response } from 'express';
+import { Readable } from 'node:stream';
 import { AudioRenderService, positiveEnv } from './audio-render.service';
 import type { ScoreSource, TrackInfo } from './audio-job';
 import { AudioCache } from './audio-cache';
@@ -30,14 +31,76 @@ import { SCORE_STORE, ScoreStore } from './score-store';
 const MAX_SCORE_BYTES = 20 * 1024 * 1024;
 const MAX_ALPHA_TEX_LENGTH = 500_000;
 const SUPPORTED_SCORE_EXTENSION = /\.(?:gp[3-8]?|gpx|xml|musicxml|mxl)$/i;
+const CACHED_SLICE_BYTES = 12_000; // One second at 96 kbps.
 
 type Score = { id: string; tracks: TrackInfo[] };
 type CachedScore = Score & { source?: ScoreSource };
-type StemJob = {
-  promise: Promise<Buffer>;
-  listeners: number;
-  abort: AbortController;
+type TrackOutput = {
+  chunks: Buffer[];
+  complete?: Buffer;
+  error?: Error;
+  persist?: Promise<void>;
+  changed?: Promise<void>;
+  notify?: () => void;
 };
+type RenderBatch = {
+  outputs: Map<number, TrackOutput>;
+  finished: Promise<void>;
+};
+
+function waitForTrackUpdate(output: TrackOutput) {
+  return (output.changed ??= new Promise<void>((resolve) => {
+    output.notify = () => {
+      output.changed = undefined;
+      output.notify = undefined;
+      resolve();
+    };
+  }));
+}
+
+// Read from the same chunks used to build the cached stem. HTTP backpressure
+// pauses this reader, not the renderer or the other tracks.
+async function* readTrack(output: TrackOutput, sliceBytes?: number) {
+  let index = 0;
+  let offset = 0;
+  for (;;) {
+    if (output.error) throw output.error;
+    if (output.complete) {
+      while (offset < output.complete.length) {
+        const end = sliceBytes ? offset + sliceBytes : output.complete.length;
+        yield output.complete.subarray(offset, end);
+        offset = end;
+      }
+      return;
+    }
+    const chunk = output.chunks[index];
+    if (chunk) {
+      index++;
+      offset += chunk.length;
+      yield chunk;
+    } else await waitForTrackUpdate(output);
+  }
+}
+
+async function* readStems(outputs: Map<number, TrackOutput>) {
+  const readers = new Map(
+    [...outputs].map(([track, output]) => [
+      track,
+      readTrack(output, CACHED_SLICE_BYTES),
+    ]),
+  );
+  while (readers.size) {
+    for (const [track, reader] of readers) {
+      const { value, done } = await reader.next();
+      const header = Buffer.alloc(6);
+      header.writeUInt16BE(track);
+      header.writeUInt32BE(done ? 0 : value.length, 2);
+      yield header;
+      if (done) readers.delete(track);
+      else yield value;
+    }
+  }
+}
 
 @Controller('scores')
 export class AudioController implements OnModuleDestroy {
@@ -49,7 +112,7 @@ export class AudioController implements OnModuleDestroy {
     positiveEnv('STEM_CACHE_BYTES', 128 * 1024 * 1024),
     positiveEnv('AUDIO_CACHE_TTL_MS', 30 * 60_000),
   );
-  private readonly jobs = new Map<string, StemJob>();
+  private readonly renderBatches = new Map<string, Promise<RenderBatch>>();
 
   constructor(
     private readonly renderer: AudioRenderService,
@@ -143,6 +206,40 @@ export class AudioController implements OnModuleDestroy {
     return { id, tracks };
   }
 
+  @Get(':id/audio')
+  @Throttle({ default: { ttl: 60_000, limit: 360 } })
+  async audioBatch(
+    @Param('id') id: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile> {
+    const score = await this.findScore(id);
+    const tracks = score.tracks.map(({ index }) => index).sort((a, b) => a - b);
+    const cached = await Promise.all(
+      tracks.map((track) => this.findStem(id, track)),
+    );
+    const batch = cached.every(Boolean)
+      ? undefined
+      : await this.getRenderBatch(score);
+    const outputs = new Map<number, TrackOutput>();
+    for (const [i, track] of tracks.entries()) {
+      const complete = cached[i];
+      outputs.set(
+        track,
+        complete ? { chunks: [], complete } : this.trackOutput(batch, track),
+      );
+    }
+    // Surface renderer errors as HTTP status codes before streaming starts.
+    const pending = [...outputs.values()].find((output) => !output.complete);
+    if (pending) await this.waitForFirstChunk(pending, response);
+
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(
+      Readable.from(readStems(outputs), { objectMode: false }),
+      { type: 'application/octet-stream' },
+    );
+  }
+
   @Get(':id/tracks/:index/audio')
   @Throttle({ default: { ttl: 60_000, limit: 360 } })
   async audio(
@@ -158,12 +255,49 @@ export class AudioController implements OnModuleDestroy {
     )
       throw new NotFoundException('Track not found in this score.');
 
-    const key = `${id}:${track}`;
-    const audio =
-      this.stems.get(key) ?? (await this.getStem(key, score, track, response));
+    const audio = await this.findStem(id, track);
+    const options = { type: 'audio/mpeg' };
+    let file: StreamableFile;
+    if (audio) file = new StreamableFile(audio, options);
+    else {
+      const batch = await this.getRenderBatch(score);
+      const output = this.trackOutput(batch, track);
+      await this.waitForFirstChunk(output, response);
+      file = output.complete
+        ? new StreamableFile(output.complete, options)
+        : new StreamableFile(
+            Readable.from(readTrack(output), { objectMode: false }),
+            options,
+          );
+    }
+
     response.setHeader('Cache-Control', 'private, max-age=1800');
     response.setHeader('X-Content-Type-Options', 'nosniff');
-    return new StreamableFile(audio, { type: 'audio/mpeg' });
+    return file;
+  }
+
+  private async findStem(id: string, track: number) {
+    const key = `${id}:${track}`;
+    const audio =
+      this.stems.get(key) ?? (await this.store?.readStem(id, track));
+    if (audio) this.stems.set(key, audio, audio.byteLength);
+    return audio;
+  }
+
+  private trackOutput(batch: RenderBatch | undefined, track: number) {
+    const output = batch?.outputs.get(track);
+    if (!output) throw new NotFoundException('Track not found in this score.');
+    return output;
+  }
+
+  private async waitForFirstChunk(output: TrackOutput, response: Response) {
+    while (!output.chunks.length && !output.complete && !output.error)
+      await waitForTrackUpdate(output);
+    if (output.error) {
+      if (output.error instanceof ServiceUnavailableException)
+        response.setHeader('Retry-After', '2');
+      throw output.error;
+    }
   }
 
   private cacheScore(score: CachedScore, sourceBytes = 0) {
@@ -189,13 +323,22 @@ export class AudioController implements OnModuleDestroy {
     return new NotFoundException('Score not found. Upload it again.');
   }
 
-  private async loadStem(
-    score: CachedScore,
-    track: number,
-    signal: AbortSignal,
-  ) {
-    const stored = await this.store?.readStem(score.id, track);
-    if (stored) return stored;
+  private getRenderBatch(score: CachedScore): Promise<RenderBatch> {
+    const cached = this.renderBatches.get(score.id);
+    if (cached) return cached;
+    const pending = this.createRenderBatch(score);
+    this.renderBatches.set(score.id, pending);
+    void pending
+      .then((batch) => batch.finished)
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.renderBatches.get(score.id) === pending)
+          this.renderBatches.delete(score.id);
+      });
+    return pending;
+  }
+
+  private async createRenderBatch(score: CachedScore): Promise<RenderBatch> {
     let source = score.source ?? this.scores.get(score.id)?.source;
     if (!source) {
       source = await this.store?.readSource(score.id);
@@ -206,50 +349,58 @@ export class AudioController implements OnModuleDestroy {
           : Buffer.byteLength(source.alphaTex);
       this.cacheScore({ ...score, source }, bytes);
     }
-    const audio = await this.renderer.render(source, track, signal);
-    void this.store?.writeStem(score.id, track, audio);
-    return audio;
+
+    const outputs = new Map<number, TrackOutput>();
+    for (const { index } of score.tracks) outputs.set(index, { chunks: [] });
+    const finished = this.renderer
+      .renderTracks(
+        source,
+        [...outputs.keys()],
+        (track, chunk) => {
+          const output = outputs.get(track);
+          if (!output)
+            throw new Error(`Renderer returned unknown track ${track}.`);
+          output.chunks.push(chunk);
+          output.notify?.();
+        },
+        (track) => this.finishTrack(score.id, outputs, track),
+      )
+      .then(async () => {
+        const writes: Promise<void>[] = [];
+        for (const [track, output] of outputs) {
+          if (!output.complete) this.finishTrack(score.id, outputs, track);
+          if (output.persist) writes.push(output.persist);
+        }
+        await Promise.all(writes);
+      })
+      .catch((error: unknown) => {
+        const failure =
+          error instanceof Error ? error : new Error('Audio rendering failed.');
+        for (const output of outputs.values()) {
+          if (output.complete) continue;
+          output.error = failure;
+          output.notify?.();
+        }
+      });
+    return { outputs, finished };
   }
 
-  private async getStem(
-    key: string,
-    score: CachedScore,
+  private finishTrack(
+    id: string,
+    outputs: Map<number, TrackOutput>,
     track: number,
-    response: Response,
   ) {
-    let job = this.jobs.get(key);
-    if (!job || job.abort.signal.aborted) {
-      const abort = new AbortController();
-      const next: StemJob = {
-        abort,
-        listeners: 0,
-        promise: this.loadStem(score, track, abort.signal)
-          .then((audio) => {
-            this.stems.set(key, audio, audio.byteLength);
-            return audio;
-          })
-          .finally(() => {
-            if (this.jobs.get(key) === next) this.jobs.delete(key);
-          }),
-      };
-      this.jobs.set(key, next);
-      job = next;
-    }
-    const current = job;
-    current.listeners++;
-    const disconnect = () => {
-      current.listeners--;
-      if (!current.listeners) current.abort.abort();
-    };
-    response.once('close', disconnect);
-    try {
-      return await current.promise;
-    } catch (error) {
-      if (error instanceof ServiceUnavailableException)
-        response.setHeader('Retry-After', '2');
-      throw error;
-    } finally {
-      response.off('close', disconnect);
-    }
+    const output = outputs.get(track);
+    if (!output) throw new Error(`Renderer completed unknown track ${track}.`);
+    if (output.complete) return;
+    output.complete = Buffer.concat(output.chunks);
+    output.chunks = [];
+    output.notify?.();
+    this.stems.set(
+      `${id}:${track}`,
+      output.complete,
+      output.complete.byteLength,
+    );
+    output.persist = this.store?.writeStem(id, track, output.complete);
   }
 }

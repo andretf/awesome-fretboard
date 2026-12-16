@@ -13,7 +13,7 @@
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\"",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/lib/fretboard.test.ts src/lib/audio-playback.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/fretboard.test.ts src/lib/audio-playback.test.ts src/lib/score-audio.test.ts"
   },
   "dependencies": {
     "@coderline/alphatab": "^1.9.0",

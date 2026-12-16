@@ -7,7 +7,7 @@ import {
   OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type {
   AudioJob,
@@ -15,6 +15,7 @@ import type {
   ScoreSource,
   TrackInfo,
 } from './audio-job';
+import { getSoundfontPath } from './soundfont-path';
 
 export function positiveEnv(name: string, fallback: number): number {
   const value = Number(process.env[name] ?? fallback);
@@ -27,6 +28,8 @@ type Job = {
   request: AudioJob;
   resolve: (result: AudioResult) => void;
   reject: (error: Error) => void;
+  onChunk?: (track: number, chunk: Buffer) => void | Promise<void>;
+  onTrackDone?: (track: number) => void;
   signal?: AbortSignal;
   onAbort: () => void;
 };
@@ -43,6 +46,7 @@ export class AudioRenderService implements OnModuleDestroy {
   private readonly workerLimit = positiveEnv('RENDER_WORKERS', 2);
   private readonly queueLimit = positiveEnv('RENDER_QUEUE_LIMIT', 16);
   private readonly timeout = positiveEnv('RENDER_TIMEOUT_MS', 45_000);
+  private readonly soundfontPath = getSoundfontPath();
   private readonly slots = new Set<Slot>();
   private readonly queue: Job[] = [];
   private closed = false;
@@ -69,9 +73,28 @@ export class AudioRenderService implements OnModuleDestroy {
     throw new InternalServerErrorException('Missing rendered audio.');
   }
 
+  async renderTracks(
+    source: ScoreSource,
+    tracks: number[],
+    onChunk: (track: number, chunk: Buffer) => void | Promise<void>,
+    onTrackDone: (track: number) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const result = await this.submit(
+      { ...source, kind: 'renderBatch', tracks },
+      signal,
+      onChunk,
+      onTrackDone,
+    );
+    if (!('done' in result))
+      throw new InternalServerErrorException('Missing rendered audio.');
+  }
+
   private submit(
     request: AudioJob,
     signal?: AbortSignal,
+    onChunk?: (track: number, chunk: Buffer) => void | Promise<void>,
+    onTrackDone?: (track: number) => void,
   ): Promise<AudioResult> {
     if (signal?.aborted)
       return Promise.reject(new Error('Audio request cancelled.'));
@@ -82,6 +105,8 @@ export class AudioRenderService implements OnModuleDestroy {
       const job: Job = {
         request,
         signal,
+        onChunk,
+        onTrackDone,
         resolve: resolveResult,
         reject,
         onAbort: () => {
@@ -108,12 +133,7 @@ export class AudioRenderService implements OnModuleDestroy {
         slot ??= this.createSlot();
         const activeSlot = slot;
         slot.job = job;
-        slot.timer = setTimeout(() => {
-          this.retire(
-            activeSlot,
-            new GatewayTimeoutException('Audio rendering timed out.'),
-          );
-        }, this.timeout);
+        this.armTimeout(activeSlot);
         slot.worker.postMessage(job.request);
       } catch (error) {
         if (slot) this.retire(slot, error);
@@ -130,20 +150,17 @@ export class AudioRenderService implements OnModuleDestroy {
   }
 
   private createSlot(): Slot {
-    const soundfontPath = process.env.SF2_SOUNDFONT_PATH
-      ? resolve(process.env.SF2_SOUNDFONT_PATH)
-      : resolve(__dirname, '../../assets/MuseScore_General_Lite.sf3.wasm');
     const worker = new Worker(join(__dirname, 'audio-render.worker.js'), {
-      workerData: { soundfontPath },
+      workerData: { soundfontPath: this.soundfontPath },
     });
     const slot: Slot = { worker };
     this.slots.add(slot);
     worker.on('message', (result: AudioResult) => {
       const job = slot.job;
       if (!job || slot.retired || !this.slots.has(slot)) return;
-      clearTimeout(slot.timer);
-      slot.job = undefined;
       if ('error' in result) {
+        clearTimeout(slot.timer);
+        slot.job = undefined;
         if (result.error.kind === 'bad-request')
           job.reject(new BadRequestException(result.error.message));
         else {
@@ -152,14 +169,46 @@ export class AudioRenderService implements OnModuleDestroy {
             new InternalServerErrorException('Audio rendering failed.'),
           );
         }
-      } else job.resolve(result);
-      this.drain();
+        this.drain();
+      } else if ('chunk' in result) {
+        this.armTimeout(slot);
+        void Promise.resolve()
+          .then(() => job.onChunk?.(result.track, Buffer.from(result.chunk)))
+          .then(() => {
+            if (slot.job !== job || slot.retired) return;
+            this.armTimeout(slot);
+            slot.worker.postMessage({ kind: 'continue' });
+          })
+          .catch((error: unknown) => this.retire(slot, error));
+      } else if ('trackDone' in result) {
+        this.armTimeout(slot);
+        try {
+          job.onTrackDone?.(result.trackDone);
+        } catch (error) {
+          this.retire(slot, error);
+        }
+      } else {
+        clearTimeout(slot.timer);
+        slot.job = undefined;
+        job.resolve(result);
+        this.drain();
+      }
     });
     worker.on('error', (error) => this.retire(slot, error));
     worker.on('exit', (code) =>
       this.retire(slot, new Error(`Audio worker exited with code ${code}.`)),
     );
     return slot;
+  }
+
+  private armTimeout(slot: Slot) {
+    clearTimeout(slot.timer);
+    slot.timer = setTimeout(() => {
+      this.retire(
+        slot,
+        new GatewayTimeoutException('Audio rendering timed out.'),
+      );
+    }, this.timeout);
   }
 
   private retire(slot: Slot, cause: unknown) {

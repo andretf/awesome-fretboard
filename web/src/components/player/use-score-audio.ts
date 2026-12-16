@@ -1,15 +1,18 @@
 import { useCallback, useRef, useState } from "react";
 import type { synth } from "@coderline/alphatab";
 import type { Api } from "@/lib/alpha";
-import { fetchStems, type ScoreSource } from "@/lib/score-audio";
+import { getStemSources, type ScoreSource } from "@/lib/score-audio";
 import { createStemMixer, type Mix } from "@/lib/stem-mixer";
 
 type AudioState =
   | { status: "idle" | "ready" | "error" }
   | { status: "loading"; loaded: number; total: number };
 
+const AUDIO_IDLE_TIMEOUT_MS = 60_000;
+
 export function useScoreAudio(setError: (message: string) => void) {
   const mixer = useRef<ReturnType<typeof createStemMixer> | null>(null);
+  const player = useRef<Api | null>(null);
   const request = useRef<AbortController | null>(null);
   const mix = useRef<Mix>({ muted: new Set(), solo: new Set(), volumes: {} });
   const stateRef = useRef<AudioState>({ status: "idle" });
@@ -25,6 +28,7 @@ export function useScoreAudio(setError: (message: string) => void) {
       const output = api.player?.output;
       if (!output || !("updatePosition" in output) || !("handler" in output))
         throw new Error("alphaTab external media output is unavailable.");
+      player.current = api;
       const external = output as synth.IExternalMediaSynthOutput;
       mixer.current ??= createStemMixer(
         (time) => {
@@ -75,31 +79,66 @@ export function useScoreAudio(setError: (message: string) => void) {
         throw new Error("Cannot prepare audio before connecting the player.");
       const controller = new AbortController();
       request.current = controller;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let timedOut = false;
+      const onActivity = () => {
+        if (controller.signal.aborted) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort(
+            new DOMException("Audio stopped loading.", "TimeoutError"),
+          );
+        }, AUDIO_IDLE_TIMEOUT_MS);
+      };
+      const onProgress = (loaded: number, total: number) => {
+        if (controller.signal.aborted) return;
+        onActivity();
+        report({ status: "loading", loaded, total });
+      };
+      onActivity();
       report({ status: "loading", loaded: 0, total: 0 });
       try {
-        const blobs = await fetchStems(
+        const sources = await getStemSources(
           source,
           controller.signal,
-          (loaded, total) => {
-            if (!controller.signal.aborted)
-              report({ status: "loading", loaded, total });
-          },
+          onProgress,
         );
         controller.signal.throwIfAborted();
-        await renderer.load(blobs, controller.signal);
-        controller.signal.throwIfAborted();
-        renderer.setMix(mix.current);
-        report({ status: "ready" });
+        await renderer.load(
+          sources,
+          controller.signal,
+          onProgress,
+          onActivity,
+          () => {
+            renderer.setMix(mix.current);
+            report({ status: "ready" });
+          },
+        );
       } catch (error) {
-        if (controller.signal.aborted) return;
+        if (
+          request.current !== controller ||
+          (controller.signal.aborted && !timedOut)
+        )
+          return;
         controller.abort();
+        const output = player.current?.player?.output;
+        if (
+          output &&
+          "handler" in output &&
+          output.handler === renderer.handler
+        )
+          player.current?.pause();
         renderer.clear();
         console.error("Preparing virtual audio failed", error);
         setError(
-          "We couldn't prepare the audio. Retry Virtual sounds or switch to MIDI in player settings.",
+          timedOut
+            ? "Audio preparation timed out. Retry Virtual sounds or switch to MIDI in player settings."
+            : "We couldn't prepare the audio. Retry Virtual sounds or switch to MIDI in player settings.",
         );
         report({ status: "error" });
       } finally {
+        clearTimeout(timer);
         if (request.current === controller) request.current = null;
       }
     },
@@ -121,6 +160,7 @@ export function useScoreAudio(setError: (message: string) => void) {
     request.current = null;
     mixer.current?.dispose();
     mixer.current = null;
+    player.current = null;
     stateRef.current = { status: "idle" };
   }, []);
 

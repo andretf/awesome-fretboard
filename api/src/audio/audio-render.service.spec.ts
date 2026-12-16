@@ -69,3 +69,38 @@ test('bounds the FIFO, drops disconnected queued jobs, and replaces a timed-out 
     jest.useRealTimers();
   }
 });
+
+test('forwards incremental track chunks and holds the worker until the batch ends', async () => {
+  const renderer = new AudioRenderService();
+  const onChunk = jest.fn();
+  const onTrackDone = jest.fn();
+  try {
+    const finished = renderer.renderTracks(
+      { alphaTex: 'batch' },
+      [0, 1],
+      onChunk,
+      onTrackDone,
+    );
+    const worker = TestWorker.workers.at(-1)!;
+    expect(worker.postMessage).toHaveBeenCalledWith({
+      kind: 'renderBatch',
+      alphaTex: 'batch',
+      tracks: [0, 1],
+    });
+
+    const bytes = Uint8Array.from([1, 2, 3]);
+    worker.emit('message', { track: 1, chunk: bytes.buffer });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(onChunk).toHaveBeenCalledWith(1, Buffer.from(bytes));
+    expect(worker.postMessage).toHaveBeenLastCalledWith({
+      kind: 'continue',
+    });
+
+    worker.emit('message', { trackDone: 1 });
+    expect(onTrackDone).toHaveBeenCalledWith(1);
+    worker.emit('message', { done: true });
+    await expect(finished).resolves.toBeUndefined();
+  } finally {
+    await renderer.onModuleDestroy();
+  }
+});

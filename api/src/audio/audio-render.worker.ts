@@ -1,16 +1,10 @@
 import * as alphaTab from '@coderline/alphatab';
-import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
-import {
-  disableLogging,
-  LogLevel,
-  Synthesizer as FluidSynth,
-} from 'js-synthesizer';
+import { Synthesizer as FluidSynth } from 'js-synthesizer';
 import { createTrackMidi, InvalidRenderRequestError } from './track-midi';
-import { encodeMp3, SAMPLE_RATE } from './mp3';
+import { createMp3Stream, encodeMp3, SAMPLE_RATE } from './mp3';
 import type { AudioJob, AudioResult } from './audio-job';
+import { initializeSoundfonts } from './soundfont';
 
 interface WorkerConfiguration {
   soundfontPath: string;
@@ -18,51 +12,29 @@ interface WorkerConfiguration {
 
 const configuration = workerData as WorkerConfiguration;
 const MAX_RENDER_SECONDS = 10 * 60;
-const nodeRequire = createRequire(__filename);
-const fallbackSoundfontPath = resolve(
-  dirname(nodeRequire.resolve('@coderline/alphatab')),
-  'soundfont/sonivox.sf2',
-);
 const workerPort = (() => {
   const port = parentPort;
   if (!port)
     throw new Error('Audio renderer worker must run in a worker thread.');
   return port;
 })();
+let acknowledgeChunk: (() => void) | undefined;
 
-let synthesizerPromise: Promise<FluidSynth> | undefined;
+let soundfonts: ReturnType<typeof initializeSoundfonts> | undefined;
 
-async function loadSoundfont(synth: FluidSynth, path: string): Promise<number> {
-  const file = readFileSync(path);
-  const data = new ArrayBuffer(file.byteLength);
-  new Uint8Array(data).set(file);
-  const id = await synth.loadSFont(data);
-  if (id <= 0) throw new Error('Could not load a soundfont.');
-  return id;
-}
-
-async function getSynthesizer(): Promise<FluidSynth> {
-  if (!synthesizerPromise) {
-    synthesizerPromise = (async () => {
-      FluidSynth.initializeWithFluidSynthModule(
-        nodeRequire('js-synthesizer/libfluidsynth'),
-      );
-      await FluidSynth.waitForWasmInitialized();
-      disableLogging(LogLevel.Error);
-
-      const synth = new FluidSynth();
-      synth.init(SAMPLE_RATE);
-      try {
-        await loadSoundfont(synth, fallbackSoundfontPath);
-        await loadSoundfont(synth, configuration.soundfontPath);
-        return synth;
-      } catch (error) {
-        synth.close();
-        throw error;
-      }
-    })();
+async function createSynthesizer(): Promise<FluidSynth> {
+  const loadSoundfonts = await (soundfonts ??= initializeSoundfonts(
+    configuration.soundfontPath,
+  ));
+  const synth = new FluidSynth();
+  synth.init(SAMPLE_RATE);
+  try {
+    loadSoundfonts(synth);
+    return synth;
+  } catch (error) {
+    synth.close();
+    throw error;
   }
-  return synthesizerPromise;
 }
 
 function* renderFrames(
@@ -81,12 +53,7 @@ function* renderFrames(
   }
 }
 
-async function render(
-  score: alphaTab.model.Score,
-  track: number,
-  settings: alphaTab.Settings,
-): Promise<Buffer> {
-  const midiFile = createTrackMidi(score, [track], settings, [[track, 100]]);
+function midiDurationSeconds(midiFile: alphaTab.midi.MidiFile) {
   let lastTick = 0;
   let tempo = 500_000;
   let microseconds = 0;
@@ -96,7 +63,16 @@ async function render(
     if (event instanceof alphaTab.midi.TempoChangeEvent)
       tempo = event.microSecondsPerQuarterNote;
   }
-  const seconds = microseconds / 1_000_000 + 2;
+  return microseconds / 1_000_000 + 2;
+}
+
+async function render(
+  score: alphaTab.model.Score,
+  track: number,
+  settings: alphaTab.Settings,
+): Promise<Buffer> {
+  const midiFile = createTrackMidi(score, [track], settings, [[track, 100]]);
+  const seconds = midiDurationSeconds(midiFile);
   if (seconds > MAX_RENDER_SECONDS)
     throw new InvalidRenderRequestError(
       `Rendered audio exceeds ${MAX_RENDER_SECONDS / 60} minutes.`,
@@ -109,14 +85,119 @@ async function render(
       'The score contains MIDI events that cannot be rendered.',
     );
   }
-  const synth = await getSynthesizer();
-  await synth.resetPlayer();
-  synth.midiSystemReset();
+  const synth = await createSynthesizer();
+  try {
+    await synth.resetPlayer();
+    synth.midiSystemReset();
 
-  const midiData = new Uint8Array(midiBytes);
-  await synth.addSMFDataToPlayer(midiData.buffer);
-  await synth.playPlayer();
-  return encodeMp3(renderFrames(synth, Math.ceil(seconds * SAMPLE_RATE)));
+    const midiData = new Uint8Array(midiBytes);
+    await synth.addSMFDataToPlayer(midiData.buffer);
+    await synth.playPlayer();
+    return await encodeMp3(
+      renderFrames(synth, Math.ceil(seconds * SAMPLE_RATE)),
+    );
+  } finally {
+    synth.close();
+  }
+}
+
+const ROUND_ROBIN_FRAMES = SAMPLE_RATE;
+
+async function renderBatch(
+  score: alphaTab.model.Score,
+  tracks: number[],
+  settings: alphaTab.Settings,
+): Promise<void> {
+  const sessions: {
+    track: number;
+    synth: FluidSynth;
+    encoder: Awaited<ReturnType<typeof createMp3Stream>>;
+    framesRemaining: number;
+  }[] = [];
+
+  try {
+    for (const track of [...tracks].sort((a, b) => a - b)) {
+      const midiFile = createTrackMidi(score, [track], settings, [
+        [track, 100],
+      ]);
+      const seconds = midiDurationSeconds(midiFile);
+      if (seconds > MAX_RENDER_SECONDS)
+        throw new InvalidRenderRequestError(
+          `Rendered audio exceeds ${MAX_RENDER_SECONDS / 60} minutes.`,
+        );
+      let midiBytes: Uint8Array;
+      try {
+        midiBytes = midiFile.toBinary();
+      } catch {
+        throw new InvalidRenderRequestError(
+          'The score contains MIDI events that cannot be rendered.',
+        );
+      }
+
+      const synth = await createSynthesizer();
+      try {
+        await synth.resetPlayer();
+        synth.midiSystemReset();
+        const midiData = new Uint8Array(midiBytes);
+        await synth.addSMFDataToPlayer(midiData.buffer);
+        await synth.playPlayer();
+        sessions.push({
+          track,
+          synth,
+          encoder: await createMp3Stream(),
+          framesRemaining: Math.ceil(seconds * SAMPLE_RATE),
+        });
+      } catch (error) {
+        synth.close();
+        throw error;
+      }
+    }
+
+    while (sessions.length) {
+      for (const session of [...sessions]) {
+        const frameCount = Math.min(
+          ROUND_ROBIN_FRAMES,
+          session.framesRemaining,
+        );
+        const chunks = renderFrames(session.synth, frameCount);
+        let encoded = Buffer.alloc(0);
+        for (const block of chunks) {
+          const bytes = session.encoder.encode(block);
+          if (bytes.length) encoded = Buffer.concat([encoded, bytes]);
+        }
+        session.framesRemaining -= frameCount;
+        if (session.framesRemaining === 0) {
+          encoded = Buffer.concat([encoded, session.encoder.finalize()]);
+          session.synth.close();
+          sessions.splice(sessions.indexOf(session), 1);
+        }
+        if (encoded.length) {
+          await new Promise<void>((resolve, reject) => {
+            acknowledgeChunk = resolve;
+            const audio = Uint8Array.from(encoded);
+            try {
+              workerPort.postMessage(
+                { track: session.track, chunk: audio.buffer },
+                [audio.buffer],
+              );
+            } catch (error) {
+              acknowledgeChunk = undefined;
+              reject(
+                error instanceof Error
+                  ? error
+                  : new Error('Could not send a rendered audio chunk.'),
+              );
+            }
+          });
+        }
+        if (session.framesRemaining === 0)
+          workerPort.postMessage({ trackDone: session.track });
+      }
+    }
+    workerPort.postMessage({ done: true } satisfies AudioResult);
+  } finally {
+    for (const session of sessions) session.synth.close();
+  }
 }
 
 function postError(kind: 'bad-request' | 'internal', message: string): void {
@@ -155,19 +236,35 @@ async function handleRenderMessage(message: AudioJob): Promise<void> {
           'Provide a score with at most 500 bars and 1–256 tracks.',
         );
       workerPort.postMessage({
-        tracks: score.tracks.map((track) => ({
-          index: track.index,
-          name: track.name,
-          isPercussion: track.staves.every((staff) => staff.isPercussion),
-        })),
+        tracks: score.tracks.map((track) => {
+          const midiFile = createTrackMidi(score, [track.index], settings, [
+            [track.index, 100],
+          ]);
+          return {
+            index: track.index,
+            name: track.name,
+            isPercussion: track.staves.every((staff) => staff.isPercussion),
+            durationMs: Math.ceil(midiDurationSeconds(midiFile) * 1000),
+          };
+        }),
       } satisfies AudioResult);
       return;
     }
-    const audio = await render(score, message.track, settings);
-    const audioBytes = Uint8Array.from(audio);
-    workerPort.postMessage({ audio: audioBytes.buffer } satisfies AudioResult, [
-      audioBytes.buffer,
-    ]);
+    if (message.kind === 'renderBatch') {
+      if (
+        !message.tracks.length ||
+        new Set(message.tracks).size !== message.tracks.length
+      )
+        throw new InvalidRenderRequestError('Select at least one track.');
+      await renderBatch(score, message.tracks, settings);
+    } else {
+      const audio = await render(score, message.track, settings);
+      const audioBytes = Uint8Array.from(audio);
+      workerPort.postMessage(
+        { audio: audioBytes.buffer } satisfies AudioResult,
+        [audioBytes.buffer],
+      );
+    }
   } catch (error) {
     if (error instanceof InvalidRenderRequestError) {
       postError('bad-request', error.message);
@@ -175,12 +272,18 @@ async function handleRenderMessage(message: AudioJob): Promise<void> {
     }
     console.error(
       'Audio rendering failed:',
-      error instanceof Error ? error.name : 'Unknown error',
+      error instanceof Error ? error.message : 'Unknown error',
     );
     postError('internal', 'Audio rendering failed.');
   }
 }
 
-workerPort.on('message', (message: AudioJob) => {
+workerPort.on('message', (message: AudioJob | { kind: 'continue' }) => {
+  if ('kind' in message && message.kind === 'continue') {
+    const acknowledge = acknowledgeChunk;
+    acknowledgeChunk = undefined;
+    acknowledge?.();
+    return;
+  }
   void handleRenderMessage(message);
 });

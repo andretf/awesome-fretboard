@@ -85,7 +85,7 @@ export default function Player() {
   const [engineState, setEngineState] = useState<"loading" | "ready" | "error">(
     "loading",
   );
-  const [readingFile, setReadingFile] = useState(false);
+  const [pendingFileName, setPendingFileName] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState("");
   const [source, setSource] = useState("Original demo study");
@@ -351,9 +351,10 @@ export default function Player() {
     engineState === "ready" &&
     (outputMode === "midi" || audio.status === "ready");
   const loading =
-    readingFile ||
+    pendingFileName !== null ||
     initializing ||
     (engineState !== "error" &&
+      !(outputMode === "virtual" && audio.status === "error") &&
       (engineState === "loading" ||
         (outputMode === "virtual" && audio.status === "loading")));
   const available = ready && !loading && tracks.length > 0;
@@ -418,7 +419,7 @@ export default function Player() {
       return;
     }
     const request = ++importRequest.current;
-    setReadingFile(true);
+    setPendingFileName(file.name);
     try {
       const data = new Uint8Array(await file.arrayBuffer());
       if (request !== importRequest.current || api !== apiRef.current) return;
@@ -441,7 +442,7 @@ export default function Player() {
       setError("We couldn't open that score. Check the file and try again.");
     } finally {
       if (request === importRequest.current && api === apiRef.current)
-        setReadingFile(false);
+        setPendingFileName(null);
     }
   }
 
@@ -527,7 +528,7 @@ export default function Player() {
     const api = apiRef.current;
     if (!api) return;
     importRequest.current++;
-    setReadingFile(false);
+    setPendingFileName(null);
     beginScore(api, demo, "Original demo study");
     api.tex(DEMO);
   }
@@ -643,13 +644,13 @@ export default function Player() {
             playhead={playhead}
             bars={bars}
             loading={loading}
-            source={source}
-            audioProgress={
-              outputMode === "virtual" &&
+            loadingDetail={
+              pendingFileName ??
+              (outputMode === "virtual" &&
               audio.status === "loading" &&
               audio.total
                 ? `Preparing tracks: ${audio.loaded}/${audio.total}`
-                : undefined
+                : source)
             }
             showUpcomingNotes={showUpcomingNotes}
             inferred={inferred}

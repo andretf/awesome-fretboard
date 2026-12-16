@@ -7,11 +7,12 @@ import {
 import { Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { ScoreSource, TrackInfo } from './audio-job';
+import { getSoundfontPath } from './soundfont-path';
 
 // Bump when parsing, rendering, soundfonts, or MP3 settings change stored output.
-export const CACHE_VERSION = 'v1';
+export const CACHE_VERSION = 'v2';
 export const SCORE_STORE = Symbol('SCORE_STORE');
 
 export interface ObjectStore {
@@ -95,8 +96,14 @@ type Manifest = { kind: 'file' | 'alphaTex'; tracks: TrackInfo[] };
 /** Persists score sources, manifests, and stems; failures degrade to cache misses. */
 export class ScoreStore {
   private readonly logger = new Logger(ScoreStore.name);
+  private readonly soundfont: string;
 
-  constructor(private readonly objects: ObjectStore) {}
+  constructor(
+    private readonly objects: ObjectStore,
+    soundfontPath = getSoundfontPath(),
+  ) {
+    this.soundfont = encodeURIComponent(basename(soundfontPath));
+  }
 
   async readTracks(id: string) {
     return (await this.readManifest(id))?.tracks;
@@ -136,11 +143,15 @@ export class ScoreStore {
   }
 
   readStem(id: string, track: number) {
-    return this.read(this.key(id, `tracks/${track}.mp3`));
+    return this.read(this.stemKey(id, track));
   }
 
   async writeStem(id: string, track: number, audio: Buffer) {
-    await this.write(this.key(id, `tracks/${track}.mp3`), audio, 'audio/mpeg');
+    await this.write(this.stemKey(id, track), audio, 'audio/mpeg');
+  }
+
+  private stemKey(id: string, track: number) {
+    return this.key(id, `tracks/${this.soundfont}/${track}.mp3`);
   }
 
   private key(id: string, name: string) {

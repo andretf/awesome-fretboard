@@ -6,7 +6,10 @@ const scoresUrl =
     .replace(/\/(?:audio\/render|scores)\/?$/, "")
     .replace(/\/$/, "") + "/scores";
 
-type Manifest = { id: string; tracks: { index: number }[] };
+type Manifest = {
+  id: string;
+  tracks: { index: number; durationMs: number }[];
+};
 
 async function fetchWithRetry(
   url: string,
@@ -81,46 +84,77 @@ async function findScore(
   return upload(source, signal);
 }
 
-class ScoreExpired extends Error {}
-
-export async function fetchStems(
+export async function getStemSources(
   source: ScoreSource,
   signal: AbortSignal,
   progress: (loaded: number, total: number) => void,
 ) {
-  let score = await findScore(source, signal);
-  for (let attempt = 0; ; attempt++) {
-    const requests = new AbortController();
-    const requestSignal = AbortSignal.any([signal, requests.signal]);
-    const result = new Map<number, Blob>();
-    let next = 0;
-    progress(0, score.tracks.length);
-    try {
-      await Promise.all(
-        Array.from({ length: Math.min(4, score.tracks.length) }, async () => {
-          while (next < score.tracks.length) {
-            const { index } = score.tracks[next++];
-            const response = await fetchWithRetry(
-              `${scoresUrl}/${score.id}/tracks/${index}/audio`,
-              { signal: requestSignal },
-            );
-            if (response.status === 404) throw new ScoreExpired();
-            if (!response.ok)
-              throw new Error(
-                `Track ${index} audio failed: ${response.status} ${await response.text()}`,
-              );
-            const blob = await response.blob();
-            requestSignal.throwIfAborted();
-            result.set(index, blob);
-            progress(result.size, score.tracks.length);
-          }
-        }),
-      );
-      return result;
-    } catch (error) {
-      requests.abort();
-      if (!(error instanceof ScoreExpired) || attempt > 0) throw error;
-      score = await upload(source, signal);
+  const score = await findScore(source, signal);
+  signal.throwIfAborted();
+  progress(0, score.tracks.length);
+  const scoreUrl = `${scoresUrl}/${score.id}`;
+  return {
+    batchUrl: `${scoreUrl}/audio`,
+    tracks: new Map(
+      score.tracks.map(({ index, durationMs }) => [
+        index,
+        { url: `${scoreUrl}/tracks/${index}/audio`, durationMs },
+      ]),
+    ),
+  };
+}
+
+export async function streamStems(
+  url: string,
+  tracks: Iterable<number>,
+  signal: AbortSignal,
+  onActivity: () => void,
+  onSlice: (
+    track: number,
+    bytes: Uint8Array<ArrayBuffer>,
+  ) => void | Promise<void>,
+) {
+  const response = await fetchWithRetry(url, { signal });
+  if (!response.ok || !response.body)
+    throw new Error(`Audio stream failed: ${response.status}`);
+
+  const pending = new Set(tracks);
+  const started = new Set<number>();
+  const reader = response.body.getReader();
+  let remainder = new Uint8Array(0);
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      signal.throwIfAborted();
+      onActivity();
+      const data = new Uint8Array(remainder.length + value.length);
+      data.set(remainder);
+      data.set(value, remainder.length);
+      const view = new DataView(data.buffer);
+      let offset = 0;
+      // Big-endian track index (u16), payload size (u32), then MP3 bytes.
+      while (data.length - offset >= 6) {
+        const track = view.getUint16(offset);
+        const size = view.getUint32(offset + 2);
+        if (!pending.has(track) || size > 64 * 1024)
+          throw new Error("Invalid audio stream frame.");
+        const end = offset + 6 + size;
+        if (end > data.length) break;
+        if (size) started.add(track);
+        else {
+          if (!started.has(track))
+            throw new Error(`No audio for track ${track}.`);
+          pending.delete(track);
+        }
+        await onSlice(track, data.subarray(offset + 6, end));
+        offset = end;
+      }
+      remainder = data.subarray(offset);
     }
+    if (remainder.length || pending.size)
+      throw new Error("Audio stream ended before all tracks finished.");
+  } finally {
+    reader.releaseLock();
   }
 }

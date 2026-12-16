@@ -20,9 +20,8 @@ export function PlayerFretboard({
   playhead,
   bars,
   loading,
-  source,
+  loadingDetail,
   showUpcomingNotes,
-  audioProgress,
   inferred,
   fallbackTuning,
   unmapped,
@@ -33,9 +32,8 @@ export function PlayerFretboard({
   playhead: Playhead;
   bars: number;
   loading: boolean;
-  source: string;
+  loadingDetail: string;
   showUpcomingNotes: boolean;
-  audioProgress?: string;
   inferred: boolean;
   fallbackTuning: boolean;
   unmapped: number;
@@ -109,7 +107,7 @@ export function PlayerFretboard({
                 <i />
               </span>
               <strong>Tuning up your score</strong>
-              <small>{audioProgress ?? source}</small>
+              <small>{loadingDetail}</small>
               <span className="score-loading-bar" />
             </div>
           </div>

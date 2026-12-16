@@ -11,9 +11,9 @@ ssh_cmd=(ssh)
 [ -n "${DEPLOY_SSH_KEY:-}" ] && ssh_cmd+=(-i "$DEPLOY_SSH_KEY")
 rsync_ssh="ssh${DEPLOY_SSH_KEY:+ -i $DEPLOY_SSH_KEY}"
 
-soundfont="$root/api/assets/MuseScore_General_Lite.sf3.wasm"
-if [ "$(wc -c < "$soundfont")" -lt 1000000 ]; then
-  echo "The soundfont is a Git LFS pointer; run 'git lfs pull' first." >&2
+soundfont="$root/api/assets/Realistic_Soundfont_V2_Libre_V1.sf2"
+if [ ! -f "$soundfont" ] || [ "$(wc -c < "$soundfont")" -lt 1000000 ]; then
+  echo "The Realistic SoundFont is missing or is a Git LFS pointer; run 'git lfs pull' first." >&2
   exit 1
 fi
 
@@ -22,6 +22,7 @@ fi
 
 rsync -az --delete -e "$rsync_ssh" "$root/web/out/" "$DEPLOY_HOST:$remote/web/"
 rsync -az --delete -e "$rsync_ssh" \
+  --exclude='/assets/Realistic_Soundfont_V2_Libre_V1_(16bit)Sub2GiB.sf2.7z' \
   --include='/dist/***' --include='/assets/***' \
   --include='/package.json' --include='/package-lock.json' \
   --exclude='/node_modules/' --exclude='*' \
