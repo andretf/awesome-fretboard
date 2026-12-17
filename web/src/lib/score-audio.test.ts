@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { streamStems } from "./score-audio.ts";
+import { getStemSources, streamStems } from "./score-audio.ts";
+
+test("requests centered MP3s for individual tracks and batches", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      id: "panned-score",
+      tracks: [{ index: 2, durationMs: 1200 }],
+    }),
+  );
+  const { batchUrl, tracks } = await getStemSources(
+    { kind: "alphaTex", text: ". :1 0.6" },
+    new AbortController().signal,
+    () => {},
+  );
+  assert.match(batchUrl, /\/panned-score\/audio\?pan=center$/);
+  assert.match(tracks.get(2)!.url, /\/panned-score\/tracks\/2\/audio\?pan=center$/);
+});
 
 test("delivers interleaved MP3 slices before the response ends", async (t) => {
   const firstRound = [

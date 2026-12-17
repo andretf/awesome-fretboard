@@ -6,9 +6,18 @@ export type Mix = {
   muted: ReadonlySet<number>;
   solo: ReadonlySet<number>;
   volumes: Readonly<Record<number, number>>;
+  pans: Readonly<Record<number, number>>;
 };
 
-export function stemGain(index: number, mix: Mix) {
+export function initialMix(): Mix {
+  return { muted: new Set(), solo: new Set(), volumes: {}, pans: {} };
+}
+
+export function scorePan(balance: number) {
+  return Math.round((Math.max(0, Math.min(16, balance)) - 8) * 12.5);
+}
+
+export function stemGain(index: number, mix: Omit<Mix, "pans">) {
   return mix.muted.has(index) || (mix.solo.size && !mix.solo.has(index))
     ? 0
     : (mix.volumes[index] ?? 100) / 100;
@@ -59,6 +68,7 @@ type Stem = {
   durationMs: number;
   objectUrl?: string;
   gain?: GainNode;
+  panner?: StereoPannerNode;
   source?: MediaElementAudioSourceNode;
 };
 
@@ -77,7 +87,7 @@ export function createStemMixer(
   let raf = 0;
   let playing = false;
   let generation = 0;
-  let gains = new Map<number, number>();
+  let mix = initialMix();
   const leader = () =>
     [...stems.values()].reduce<Stem | undefined>(
       (longest, stem) =>
@@ -118,7 +128,7 @@ export function createStemMixer(
   };
   const clear = () => {
     pause();
-    for (const { media, gain, source, objectUrl } of stems.values()) {
+    for (const { media, gain, panner, source, objectUrl } of stems.values()) {
       media.onended = null;
       media.onerror = null;
       media.onprogress = null;
@@ -127,6 +137,7 @@ export function createStemMixer(
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       source?.disconnect();
       gain?.disconnect();
+      panner?.disconnect();
     }
     stems.clear();
   };
@@ -179,8 +190,10 @@ export function createStemMixer(
           if (stem.source) continue;
           stem.source = context.createMediaElementSource(stem.media);
           stem.gain = context.createGain();
-          stem.gain.gain.value = gains.get(index) ?? 1;
-          stem.source.connect(stem.gain).connect(master!);
+          stem.panner = context.createStereoPanner();
+          stem.gain.gain.value = stemGain(index, mix);
+          stem.panner.pan.value = (mix.pans[index] ?? 0) / 100;
+          stem.source.connect(stem.gain).connect(stem.panner).connect(master!);
         }
         const resume = context.resume();
         const starts = [...stems.values()].map(({ media }) => {
@@ -206,12 +219,12 @@ export function createStemMixer(
   };
   return {
     handler,
-    setMix(mix: Mix) {
-      gains = new Map(
-        [...stems.keys()].map((index) => [index, stemGain(index, mix)]),
-      );
-      for (const [index, { gain }] of stems)
-        if (gain) gain.gain.value = gains.get(index) ?? 1;
+    setMix(next: Mix) {
+      mix = next;
+      for (const [index, { gain, panner }] of stems) {
+        if (gain) gain.gain.value = stemGain(index, mix);
+        if (panner) panner.pan.value = (mix.pans[index] ?? 0) / 100;
+      }
     },
     async load(
       { tracks, batchUrl }: Awaited<ReturnType<typeof getStemSources>>,

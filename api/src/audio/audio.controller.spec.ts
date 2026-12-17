@@ -120,6 +120,44 @@ describe('score stems', () => {
     }
   });
 
+  it('shares centered renders between endpoints without mixing the score and center caches', async () => {
+    const { id } = await controller.upload(
+      undefined,
+      { alphaTex: '. :1 0.6' },
+      response(),
+    );
+    renderTracks
+      .mockImplementationOnce(async (_source, _tracks, onChunk) => {
+        await onChunk(0, Buffer.from('center'));
+      })
+      .mockImplementationOnce(async (_source, _tracks, onChunk) => {
+        await onChunk(0, Buffer.from('score'));
+      });
+
+    const batch = await controller.audioBatch(id, response(), 'center');
+    const centered = await controller.audio(id, '0', response(), 'center');
+    const original = await controller.audio(id, '0', response());
+    expect(await buffer(centered.getStream())).toEqual(Buffer.from('center'));
+    expect((await buffer(batch.getStream())).subarray(6, 12)).toEqual(
+      Buffer.from('center'),
+    );
+    expect(await buffer(original.getStream())).toEqual(Buffer.from('score'));
+    await expect(
+      controller.audio(id, '0', response(), 'invalid'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(renderTracks).toHaveBeenCalledTimes(2);
+    for (const [index, pan] of ['center', 'score'].entries()) {
+      expect(renderTracks).toHaveBeenNthCalledWith(
+        index + 1,
+        { alphaTex: '. :1 0.6' },
+        [0],
+        expect.any(Function),
+        expect.any(Function),
+        pan,
+      );
+    }
+  });
+
   it('streams every track in the first round and reuses the cached stems', async () => {
     const tracks = Array.from({ length: 8 }, (_, index) => ({
       index,
@@ -268,6 +306,7 @@ describe('score stems', () => {
         [0],
         expect.any(Function),
         expect.any(Function),
+        'score',
       );
       for (let attempt = 0; attempt < 100; attempt++) {
         if (await store().readStem(id, 0)) break;

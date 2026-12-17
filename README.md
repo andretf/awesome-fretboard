@@ -8,17 +8,7 @@ Fiber, Three.js, and a NestJS audio-rendering API.
 Requires Node.js 22.18+, npm, and Git LFS. Install Git LFS before cloning, or
 run `git lfs pull` after installing it to download the API soundfont.
 
-```sh
-cd web
-npm ci
-npm run dev
-```
-
-Open http://localhost:3000. `predev` and `prebuild` copy alphaTab's runtime,
-worker, fonts, soundfont, and licenses into the ignored `web/public/alphatab`
-directory; the API keeps the larger guitar bank server-side.
-
-Start the API in a second terminal from the repository root:
+Install Caddy and start the API and Next.js in separate terminals:
 
 ```sh
 cd api
@@ -26,12 +16,40 @@ npm ci
 npm run start:dev
 ```
 
-The API listens on http://localhost:3001. For **Virtual sounds**, it uses
-`api/assets/Realistic_Soundfont_V2_Libre_V1.sf2` by default. Set `SF2_SOUNDFONT_PATH` to
-override this with an absolute path. Set `CORS_ORIGINS` to a comma-separated
-list of allowed web-app origins when deploying. Set
-`NEXT_PUBLIC_AUDIO_API_URL` in the web app to override the default
-`http://localhost:3001/v1` API base URL.
+```sh
+cd web
+npm ci
+NEXT_PUBLIC_AUDIO_API_URL=/v1 npm run dev
+```
+
+In a third terminal, start the HTTPS proxy:
+
+```sh
+caddy run --config deploy/Caddyfile.local
+```
+
+While Caddy is running, trust its local development certificate once from
+another terminal:
+
+```sh
+caddy trust
+```
+
+Open https://localhost:8443. Caddy serves the Next.js dev server over HTTPS
+and proxies `/v1` to the API. Browsers negotiate HTTP/2 with Caddy, which
+proxies to the Node API over HTTP/1.1. With `NEXT_PUBLIC_AUDIO_API_URL=/v1`,
+opening http://localhost:3000 instead bypasses Caddy and sends score
+uploads to Next.js, which returns `409 Server Action unavailable`.
+
+`predev` and `prebuild` copy alphaTab's
+runtime, worker, fonts, soundfont, and licenses into the ignored
+`web/public/alphatab` directory; the API keeps the larger guitar bank
+server-side. The API listens directly on http://localhost:3001. For **Virtual sounds**, it uses
+`api/assets/Realistic_Soundfont_V2_Libre_V1.sf2` by default. Set
+`SF2_SOUNDFONT_PATH` to override this with an absolute path. Set
+`CORS_ORIGINS` to a comma-separated list of allowed web-app origins when
+deploying. Set `NEXT_PUBLIC_AUDIO_API_URL` in the web app to override the
+default `http://localhost:3001/v1` API base URL.
 
 Virtual sounds uploads a score when it isn't already cached and streams one
 MP3 per track. Scores with more than six tracks share a connection so every

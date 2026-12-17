@@ -82,6 +82,36 @@ describe('createTrackMidi', () => {
     expect(() => midi.toBinary()).not.toThrow();
   });
 
+  it('preserves imported Guitar Pro pan unless centered stems are requested', () => {
+    const source = alphaTab.importer.ScoreLoader.loadAlphaTex(
+      String.raw`\track "Left" . :4 0.6
+        \track "Right" . :4 2.5`,
+      settings,
+    );
+    source.tracks[0].playbackInfo.balance = 0;
+    source.tracks[1].playbackInfo.balance = 16;
+    const bytes = new alphaTab.exporter.Gp7Exporter().export(source, settings);
+    const imported = alphaTab.importer.ScoreLoader.loadScoreFromBytes(
+      bytes,
+      settings,
+    );
+    const panEvents = (track: number, pan?: 'center') =>
+      createTrackMidi(imported, [track], settings, [[track, 100]], pan)
+        .events.filter(
+          (event): event is alphaTab.midi.ControlChangeEvent =>
+            event instanceof alphaTab.midi.ControlChangeEvent &&
+            event.controller === alphaTab.midi.ControllerType.PanCoarse,
+        )
+        .map((event) => event.value);
+
+    expect(new Set(panEvents(0))).toEqual(new Set([0]));
+    expect(new Set(panEvents(1))).toEqual(new Set([127]));
+    expect(
+      new Set([...panEvents(0, 'center'), ...panEvents(1, 'center')]),
+    ).toEqual(new Set([64]));
+    expect(new Set(panEvents(1))).toEqual(new Set([127]));
+  });
+
   it('renders note bends as standard channel pitch bends', () => {
     const bent = alphaTab.importer.ScoreLoader.loadAlphaTex(
       String.raw`\tuning E4 B3 G3 D3 A2 E2 . :4 7.3{b (0 4)}`,

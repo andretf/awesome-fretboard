@@ -29,7 +29,7 @@ import {
 } from "@/lib/instrument";
 import type { PlayerSettings } from "@/lib/player-settings";
 import type { ScoreSource } from "@/lib/score-audio";
-import type { Mix } from "@/lib/stem-mixer";
+import { initialMix, scorePan, type Mix } from "@/lib/stem-mixer";
 import {
   PlayerHeader,
   PlayerFooter,
@@ -52,12 +52,6 @@ type OutputMode = PlayerSettings["outputMode"];
 const SOUNDFONT = "/alphatab/soundfont/sonivox.sf2";
 const demo: ScoreSource = { kind: "alphaTex", text: DEMO };
 const noTimeline: PracticeTimeline = { duration: 0, activity: [], bars: [] };
-const initialMix = (): Mix => ({
-  muted: new Set(),
-  solo: new Set(),
-  volumes: {},
-});
-
 function preferredStaff(tracks: Track[]) {
   const pitched = tracks
     .flatMap((track) => track.staves)
@@ -202,13 +196,15 @@ export default function Player() {
       api.scoreLoaded.on((score) => {
         if (!active()) return;
         const volumes: Record<number, number> = {};
+        const pans: Record<number, number> = {};
         for (const track of score.tracks) {
           volumes[track.index] = Math.round(
             (Math.max(0, Math.min(16, track.playbackInfo.volume)) / 16) * 100,
           );
+          pans[track.index] = scorePan(track.playbackInfo.balance);
           track.playbackInfo.volume = 127 / 8;
         }
-        const nextMix = { ...initialMix(), volumes };
+        const nextMix = { ...initialMix(), volumes, pans };
         mixRef.current = nextMix;
         setMix(nextMix);
         applyStemMix(nextMix);
@@ -604,6 +600,7 @@ export default function Player() {
             muted={mix.muted}
             solo={mix.solo}
             volumes={mix.volumes}
+            pans={mix.pans}
             view={view}
             showUpcomingNotes={showUpcomingNotes}
             labels={labels}
@@ -624,6 +621,12 @@ export default function Player() {
               updateMix({
                 ...mixRef.current,
                 volumes: { ...mixRef.current.volumes, [index]: volume },
+              })
+            }
+            setTrackPan={(index, pan) =>
+              updateMix({
+                ...mixRef.current,
+                pans: { ...mixRef.current.pans, [index]: pan },
               })
             }
             setView={(view) => updatePlayerSettings({ view })}

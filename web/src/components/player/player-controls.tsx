@@ -14,6 +14,70 @@ import { PlayerTrackSelector } from "./player-track-selector";
 
 type OutputMode = "virtual" | "midi";
 
+function PanKnob({
+  name,
+  pan,
+  setPan,
+}: {
+  name: string;
+  pan: number;
+  setPan: (pan: number) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const drag = useRef<{ pointerId: number; y: number; pan: number } | null>(
+    null,
+  );
+  const side = pan < 0 ? "left" : "right";
+
+  return (
+    <label className="flex items-center gap-1">
+      <span>Pan</span>
+      <span
+        className="relative grid size-8 shrink-0 touch-none cursor-ns-resize place-items-center rounded-full focus-within:ring-2 focus-within:ring-[#a8ca8c]"
+        title="Drag up for right, down for left"
+        onPointerDown={(event) => {
+          if (event.button !== 0 || !event.isPrimary) return;
+          event.preventDefault();
+          input.current?.focus({ preventScroll: true });
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { pointerId: event.pointerId, y: event.clientY, pan };
+        }}
+        onPointerMove={(event) => {
+          const start = drag.current;
+          if (!start || start.pointerId !== event.pointerId) return;
+          const next = start.pan + Math.round((start.y - event.clientY) * 2);
+          setPan(Math.max(-100, Math.min(100, next)));
+        }}
+        onLostPointerCapture={(event) => {
+          if (drag.current?.pointerId === event.pointerId) drag.current = null;
+        }}
+      >
+        <input
+          ref={input}
+          type="range"
+          min="-100"
+          max="100"
+          value={pan}
+          aria-label={`Pan ${name}`}
+          aria-valuetext={pan === 0 ? "Center" : `${Math.abs(pan)}% ${side}`}
+          className="pointer-events-none sr-only"
+          onChange={(event) => setPan(Number(event.target.value))}
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none relative size-7 rounded-full border border-[#668259] bg-[#283a29]"
+          style={{ transform: `rotate(${pan * 1.35}deg)` }}
+        >
+          <span className="absolute left-1/2 top-0.5 h-2 w-0.5 -translate-x-1/2 rounded-full bg-[#b9dd9e]" />
+        </span>
+      </span>
+      <span className="w-7 text-right tabular-nums" aria-hidden="true">
+        {pan === 0 ? "C" : `${Math.abs(pan)}${pan < 0 ? "L" : "R"}`}
+      </span>
+    </label>
+  );
+}
+
 function positionPopover(button: HTMLButtonElement, popover: HTMLElement) {
   const margin = 16;
   const gap = 8;
@@ -68,6 +132,7 @@ export function PlayerControls({
   muted,
   solo,
   volumes,
+  pans,
   view,
   showUpcomingNotes,
   labels,
@@ -82,6 +147,7 @@ export function PlayerControls({
   setMasterVolume,
   toggleTrack,
   setTrackVolume,
+  setTrackPan,
   setView,
   setShowUpcomingNotes,
   setLabels,
@@ -110,6 +176,7 @@ export function PlayerControls({
   muted: ReadonlySet<number>;
   solo: ReadonlySet<number>;
   volumes: Readonly<Record<number, number>>;
+  pans: Readonly<Record<number, number>>;
   view: "2d" | "3d";
   showUpcomingNotes: boolean;
   labels: NoteLabels;
@@ -124,6 +191,7 @@ export function PlayerControls({
   setMasterVolume: (volume: number) => void;
   toggleTrack: (index: number, kind: "mute" | "solo") => void;
   setTrackVolume: (index: number, volume: number) => void;
+  setTrackPan: (index: number, pan: number) => void;
   setView: (view: "2d" | "3d") => void;
   setShowUpcomingNotes: (show: boolean) => void;
   setLabels: (labels: NoteLabels) => void;
@@ -488,12 +556,17 @@ export function PlayerControls({
             <span className="text-[8px] tracking-[1.3px] text-[#93a58e]">
               TRACKS
             </span>
+            {outputMode === "midi" && (
+              <span className="ml-2 text-[10px] text-[#93a58e]">
+                Pan controls are available in Virtual sounds.
+              </span>
+            )}
             <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto rounded-md border border-[#2e3b30] bg-[#0e1712] p-2">
               {allTracks.map((item) => {
                 const name = item.name || `Track ${item.index + 1}`;
                 return (
                   <div
-                    className="flex min-w-0 items-center gap-2 rounded-md bg-[#19251d] px-2 py-1 text-[10px] text-[#c3d6ba]"
+                    className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-[#19251d] px-2 py-1 text-[10px] text-[#c3d6ba]"
                     key={item.index}
                   >
                     <span className="min-w-0 flex-1 truncate" title={name}>
@@ -546,6 +619,13 @@ export function PlayerControls({
                     <span className="w-8 shrink-0 text-right tabular-nums">
                       {volumes[item.index] ?? 100}%
                     </span>
+                    {outputMode === "virtual" && (
+                      <PanKnob
+                        name={name}
+                        pan={pans[item.index] ?? 0}
+                        setPan={(pan) => setTrackPan(item.index, pan)}
+                      />
+                    )}
                   </div>
                 );
               })}

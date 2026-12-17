@@ -11,6 +11,7 @@ import {
   Optional,
   Param,
   Post,
+  Query,
   Res,
   ServiceUnavailableException,
   StreamableFile,
@@ -23,7 +24,7 @@ import { createHash } from 'node:crypto';
 import type { Response } from 'express';
 import { Readable } from 'node:stream';
 import { AudioRenderService, positiveEnv } from './audio-render.service';
-import type { ScoreSource, TrackInfo } from './audio-job';
+import type { ScoreSource, StemPan, TrackInfo } from './audio-job';
 import { AudioCache } from './audio-cache';
 import { UploadScoreDto } from './render-audio.dto';
 import { SCORE_STORE, ScoreStore } from './score-store';
@@ -32,6 +33,12 @@ const MAX_SCORE_BYTES = 20 * 1024 * 1024;
 const MAX_ALPHA_TEX_LENGTH = 500_000;
 const SUPPORTED_SCORE_EXTENSION = /\.(?:gp[3-8]?|gpx|xml|musicxml|mxl)$/i;
 const CACHED_SLICE_BYTES = 12_000; // One second at 96 kbps.
+
+function parseStemPan(value: unknown): StemPan {
+  if (value === undefined || value === 'score') return 'score';
+  if (value === 'center') return 'center';
+  throw new BadRequestException('Pan must be score or center.');
+}
 
 type Score = { id: string; tracks: TrackInfo[] };
 type CachedScore = Score & { source?: ScoreSource };
@@ -211,15 +218,17 @@ export class AudioController implements OnModuleDestroy {
   async audioBatch(
     @Param('id') id: string,
     @Res({ passthrough: true }) response: Response,
+    @Query('pan') panQuery?: unknown,
   ): Promise<StreamableFile> {
+    const pan = parseStemPan(panQuery);
     const score = await this.findScore(id);
     const tracks = score.tracks.map(({ index }) => index).sort((a, b) => a - b);
     const cached = await Promise.all(
-      tracks.map((track) => this.findStem(id, track)),
+      tracks.map((track) => this.findStem(id, track, pan)),
     );
     const batch = cached.every(Boolean)
       ? undefined
-      : await this.getRenderBatch(score);
+      : await this.getRenderBatch(score, pan);
     const outputs = new Map<number, TrackOutput>();
     for (const [i, track] of tracks.entries()) {
       const complete = cached[i];
@@ -246,7 +255,9 @@ export class AudioController implements OnModuleDestroy {
     @Param('id') id: string,
     @Param('index') index: string,
     @Res({ passthrough: true }) response: Response,
+    @Query('pan') panQuery?: unknown,
   ): Promise<StreamableFile> {
+    const pan = parseStemPan(panQuery);
     const score = await this.findScore(id);
     const track = Number(index);
     if (
@@ -255,12 +266,12 @@ export class AudioController implements OnModuleDestroy {
     )
       throw new NotFoundException('Track not found in this score.');
 
-    const audio = await this.findStem(id, track);
+    const audio = await this.findStem(id, track, pan);
     const options = { type: 'audio/mpeg' };
     let file: StreamableFile;
     if (audio) file = new StreamableFile(audio, options);
     else {
-      const batch = await this.getRenderBatch(score);
+      const batch = await this.getRenderBatch(score, pan);
       const output = this.trackOutput(batch, track);
       await this.waitForFirstChunk(output, response);
       file = output.complete
@@ -276,10 +287,10 @@ export class AudioController implements OnModuleDestroy {
     return file;
   }
 
-  private async findStem(id: string, track: number) {
-    const key = `${id}:${track}`;
+  private async findStem(id: string, track: number, pan: StemPan) {
+    const key = `${id}:${pan}:${track}`;
     const audio =
-      this.stems.get(key) ?? (await this.store?.readStem(id, track));
+      this.stems.get(key) ?? (await this.store?.readStem(id, track, pan));
     if (audio) this.stems.set(key, audio, audio.byteLength);
     return audio;
   }
@@ -323,22 +334,29 @@ export class AudioController implements OnModuleDestroy {
     return new NotFoundException('Score not found. Upload it again.');
   }
 
-  private getRenderBatch(score: CachedScore): Promise<RenderBatch> {
-    const cached = this.renderBatches.get(score.id);
+  private getRenderBatch(
+    score: CachedScore,
+    pan: StemPan,
+  ): Promise<RenderBatch> {
+    const key = `${score.id}:${pan}`;
+    const cached = this.renderBatches.get(key);
     if (cached) return cached;
-    const pending = this.createRenderBatch(score);
-    this.renderBatches.set(score.id, pending);
+    const pending = this.createRenderBatch(score, pan);
+    this.renderBatches.set(key, pending);
     void pending
       .then((batch) => batch.finished)
       .catch(() => undefined)
       .finally(() => {
-        if (this.renderBatches.get(score.id) === pending)
-          this.renderBatches.delete(score.id);
+        if (this.renderBatches.get(key) === pending)
+          this.renderBatches.delete(key);
       });
     return pending;
   }
 
-  private async createRenderBatch(score: CachedScore): Promise<RenderBatch> {
+  private async createRenderBatch(
+    score: CachedScore,
+    pan: StemPan,
+  ): Promise<RenderBatch> {
     let source = score.source ?? this.scores.get(score.id)?.source;
     if (!source) {
       source = await this.store?.readSource(score.id);
@@ -363,12 +381,13 @@ export class AudioController implements OnModuleDestroy {
           output.chunks.push(chunk);
           output.notify?.();
         },
-        (track) => this.finishTrack(score.id, outputs, track),
+        (track) => this.finishTrack(score.id, outputs, track, pan),
+        pan,
       )
       .then(async () => {
         const writes: Promise<void>[] = [];
         for (const [track, output] of outputs) {
-          if (!output.complete) this.finishTrack(score.id, outputs, track);
+          if (!output.complete) this.finishTrack(score.id, outputs, track, pan);
           if (output.persist) writes.push(output.persist);
         }
         await Promise.all(writes);
@@ -389,6 +408,7 @@ export class AudioController implements OnModuleDestroy {
     id: string,
     outputs: Map<number, TrackOutput>,
     track: number,
+    pan: StemPan,
   ) {
     const output = outputs.get(track);
     if (!output) throw new Error(`Renderer completed unknown track ${track}.`);
@@ -397,10 +417,10 @@ export class AudioController implements OnModuleDestroy {
     output.chunks = [];
     output.notify?.();
     this.stems.set(
-      `${id}:${track}`,
+      `${id}:${pan}:${track}`,
       output.complete,
       output.complete.byteLength,
     );
-    output.persist = this.store?.writeStem(id, track, output.complete);
+    output.persist = this.store?.writeStem(id, track, output.complete, pan);
   }
 }

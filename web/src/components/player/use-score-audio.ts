@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import type { synth } from "@coderline/alphatab";
 import type { Api } from "@/lib/alpha";
 import { getStemSources, type ScoreSource } from "@/lib/score-audio";
-import { createStemMixer, type Mix } from "@/lib/stem-mixer";
+import { createStemMixer, initialMix, type Mix } from "@/lib/stem-mixer";
 
 type AudioState =
   | { status: "idle" | "ready" | "error" }
@@ -14,7 +14,7 @@ export function useScoreAudio(setError: (message: string) => void) {
   const mixer = useRef<ReturnType<typeof createStemMixer> | null>(null);
   const player = useRef<Api | null>(null);
   const request = useRef<AbortController | null>(null);
-  const mix = useRef<Mix>({ muted: new Set(), solo: new Set(), volumes: {} });
+  const mix = useRef(initialMix());
   const stateRef = useRef<AudioState>({ status: "idle" });
   const [state, setState] = useState<AudioState>({ status: "idle" });
 

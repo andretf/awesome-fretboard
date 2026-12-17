@@ -8,7 +8,7 @@ import { Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import type { ScoreSource, TrackInfo } from './audio-job';
+import type { ScoreSource, StemPan, TrackInfo } from './audio-job';
 import { getSoundfontPath } from './soundfont-path';
 
 // Bump when parsing, rendering, soundfonts, or MP3 settings change stored output.
@@ -142,16 +142,17 @@ export class ScoreStore {
       );
   }
 
-  readStem(id: string, track: number) {
-    return this.read(this.stemKey(id, track));
+  readStem(id: string, track: number, pan: StemPan = 'score') {
+    return this.read(this.stemKey(id, track, pan));
   }
 
-  async writeStem(id: string, track: number, audio: Buffer) {
-    await this.write(this.stemKey(id, track), audio, 'audio/mpeg');
+  async writeStem(id: string, track: number, audio: Buffer, pan: StemPan) {
+    await this.write(this.stemKey(id, track, pan), audio, 'audio/mpeg');
   }
 
-  private stemKey(id: string, track: number) {
-    return this.key(id, `tracks/${this.soundfont}/${track}.mp3`);
+  private stemKey(id: string, track: number, pan: StemPan) {
+    const variant = pan === 'center' ? 'center/' : '';
+    return this.key(id, `tracks/${this.soundfont}/${variant}${track}.mp3`);
   }
 
   private key(id: string, name: string) {

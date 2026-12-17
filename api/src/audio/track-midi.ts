@@ -1,4 +1,5 @@
 import * as alphaTab from '@coderline/alphatab';
+import type { StemPan } from './audio-job';
 
 export class InvalidRenderRequestError extends Error {}
 
@@ -7,6 +8,7 @@ export function createTrackMidi(
   trackIndices: number[],
   settings: alphaTab.Settings,
   trackVolumes?: [number, number][],
+  pan: StemPan = 'score',
 ): alphaTab.midi.MidiFile {
   if (score.masterBars.length > 500) {
     throw new InvalidRenderRequestError(
@@ -39,14 +41,19 @@ export function createTrackMidi(
       const event = track.events[index];
       if ('channel' in event && !selectedTracks.has(event.track)) {
         track.events.splice(index, 1);
-      } else if (
-        event instanceof alphaTab.midi.ControlChangeEvent &&
-        event.controller === alphaTab.midi.ControllerType.VolumeCoarse &&
-        volumes.has(event.track)
-      ) {
-        event.value = Math.round(
-          (event.value * volumes.get(event.track)!) / 100,
-        );
+      } else if (event instanceof alphaTab.midi.ControlChangeEvent) {
+        const volume = volumes.get(event.track);
+        if (
+          event.controller === alphaTab.midi.ControllerType.VolumeCoarse &&
+          volume !== undefined
+        ) {
+          event.value = Math.round((event.value * volume) / 100);
+        } else if (
+          pan === 'center' &&
+          event.controller === alphaTab.midi.ControllerType.PanCoarse
+        ) {
+          event.value = 64;
+        }
       }
     }
   }

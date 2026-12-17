@@ -80,12 +80,14 @@ test('forwards incremental track chunks and holds the worker until the batch end
       [0, 1],
       onChunk,
       onTrackDone,
+      'center',
     );
     const worker = TestWorker.workers.at(-1)!;
     expect(worker.postMessage).toHaveBeenCalledWith({
       kind: 'renderBatch',
       alphaTex: 'batch',
       tracks: [0, 1],
+      pan: 'center',
     });
 
     const bytes = Uint8Array.from([1, 2, 3]);

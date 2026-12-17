@@ -94,11 +94,11 @@ export async function getStemSources(
   progress(0, score.tracks.length);
   const scoreUrl = `${scoresUrl}/${score.id}`;
   return {
-    batchUrl: `${scoreUrl}/audio`,
+    batchUrl: `${scoreUrl}/audio?pan=center`,
     tracks: new Map(
       score.tracks.map(({ index, durationMs }) => [
         index,
-        { url: `${scoreUrl}/tracks/${index}/audio`, durationMs },
+        { url: `${scoreUrl}/tracks/${index}/audio?pan=center`, durationMs },
       ]),
     ),
   };

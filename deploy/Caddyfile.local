@@ -1,0 +1,17 @@
+{
+	auto_https disable_redirects
+}
+
+localhost:8443 {
+	bind 127.0.0.1 ::1
+	tls internal
+	encode zstd gzip
+
+	handle /v1/* {
+		reverse_proxy 127.0.0.1:3001
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+}

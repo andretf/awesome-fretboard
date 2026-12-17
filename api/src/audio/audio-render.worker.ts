@@ -3,7 +3,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { Synthesizer as FluidSynth } from 'js-synthesizer';
 import { createTrackMidi, InvalidRenderRequestError } from './track-midi';
 import { createMp3Stream, encodeMp3, SAMPLE_RATE } from './mp3';
-import type { AudioJob, AudioResult } from './audio-job';
+import type { AudioJob, AudioResult, StemPan } from './audio-job';
 import { initializeSoundfonts } from './soundfont';
 
 interface WorkerConfiguration {
@@ -107,6 +107,7 @@ async function renderBatch(
   score: alphaTab.model.Score,
   tracks: number[],
   settings: alphaTab.Settings,
+  pan: StemPan,
 ): Promise<void> {
   const sessions: {
     track: number;
@@ -117,9 +118,13 @@ async function renderBatch(
 
   try {
     for (const track of [...tracks].sort((a, b) => a - b)) {
-      const midiFile = createTrackMidi(score, [track], settings, [
-        [track, 100],
-      ]);
+      const midiFile = createTrackMidi(
+        score,
+        [track],
+        settings,
+        [[track, 100]],
+        pan,
+      );
       const seconds = midiDurationSeconds(midiFile);
       if (seconds > MAX_RENDER_SECONDS)
         throw new InvalidRenderRequestError(
@@ -256,7 +261,7 @@ async function handleRenderMessage(message: AudioJob): Promise<void> {
         new Set(message.tracks).size !== message.tracks.length
       )
         throw new InvalidRenderRequestError('Select at least one track.');
-      await renderBatch(score, message.tracks, settings);
+      await renderBatch(score, message.tracks, settings, message.pan);
     } else {
       const audio = await render(score, message.track, settings);
       const audioBytes = Uint8Array.from(audio);

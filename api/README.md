@@ -43,6 +43,13 @@ npm run start:dev
   the same stream but wait for the full MP3s before playback. Seeking ahead
   of the buffered audio may have to wait until rendering catches up.
 
+Both audio endpoints preserve the score's pan by default. The web player
+requests `?pan=center` to stream centered stems, starts each track at its
+imported pan (center when unspecified), and lets you adjust it live under
+**Player settings → Track mixer** in **Virtual sounds** mode. Drag the pan
+knob up or down, or focus it and use the arrow keys. Live pan
+replaces any pan automation in the score; the default API streams retain it.
+
 File uploads are limited to 20 MB and alphaTex to 500,000 characters. Scores
 may have at most 500 bars and 256 tracks; rendered audio, including its
 release tail, may not exceed 10 minutes. Per-note MIDI 2.0 pitch bends are
@@ -81,6 +88,7 @@ render: uploads skip parsing when the manifest is stored, and stems are
 written as each track finishes. Objects live under
 `<version>/scores/<id>/`: manifests and sources are shared, while stems are
 stored as `tracks/<soundfont filename>/<index>.mp3` (filename URL-encoded).
+Centered stems are cached separately under `tracks/<soundfont filename>/center/`.
 Bump `CACHE_VERSION` in `src/audio/score-store.ts` when output changes,
 including when replacing a bank with another under the same filename. Store
 errors are logged and treated as cache misses. The store isn't pruned

@@ -1,4 +1,5 @@
 export type ScoreSource = { scoreBytes: Uint8Array } | { alphaTex: string };
+export type StemPan = 'score' | 'center';
 
 export interface TrackInfo {
   index: number;
@@ -11,7 +12,7 @@ export type AudioJob = ScoreSource &
   (
     | { kind: 'inspect' }
     | { kind: 'render'; track: number }
-    | { kind: 'renderBatch'; tracks: number[] }
+    | { kind: 'renderBatch'; tracks: number[]; pan: StemPan }
   );
 
 export type AudioResult =

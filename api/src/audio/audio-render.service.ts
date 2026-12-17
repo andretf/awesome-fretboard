@@ -13,6 +13,7 @@ import type {
   AudioJob,
   AudioResult,
   ScoreSource,
+  StemPan,
   TrackInfo,
 } from './audio-job';
 import { getSoundfontPath } from './soundfont-path';
@@ -78,10 +79,11 @@ export class AudioRenderService implements OnModuleDestroy {
     tracks: number[],
     onChunk: (track: number, chunk: Buffer) => void | Promise<void>,
     onTrackDone: (track: number) => void,
+    pan: StemPan = 'score',
     signal?: AbortSignal,
   ): Promise<void> {
     const result = await this.submit(
-      { ...source, kind: 'renderBatch', tracks },
+      { ...source, kind: 'renderBatch', tracks, pan },
       signal,
       onChunk,
       onTrackDone,
