@@ -2,6 +2,48 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { getStemSources, streamStems } from "./score-audio.ts";
 
+test("uses the same-origin audio proxy on HTTPS unless an API URL is set", async (t) => {
+  const originalUrl = process.env.NEXT_PUBLIC_AUDIO_API_URL;
+  const originalLocation = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "location",
+  );
+  t.after(() => {
+    if (originalUrl === undefined) delete process.env.NEXT_PUBLIC_AUDIO_API_URL;
+    else process.env.NEXT_PUBLIC_AUDIO_API_URL = originalUrl;
+    if (originalLocation)
+      Object.defineProperty(globalThis, "location", originalLocation);
+    else Reflect.deleteProperty(globalThis, "location");
+  });
+  delete process.env.NEXT_PUBLIC_AUDIO_API_URL;
+  Object.defineProperty(globalThis, "location", {
+    configurable: true,
+    value: new URL("https://localhost:8443/"),
+  });
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      Response.json({ id: "demo", tracks: [{ index: 0, durationMs: 1200 }] }),
+  );
+  const source = { kind: "alphaTex", text: ". :1 0.6" } as const;
+  const signal = new AbortController().signal;
+  const proxied = await getStemSources(source, signal, () => {});
+
+  assert.match(String(fetch.mock.calls[0]?.arguments.at(0)), /^\/v1\/scores\//);
+  assert.equal(
+    proxied.tracks.get(0)?.url,
+    "/v1/scores/demo/tracks/0/audio?pan=center",
+  );
+
+  process.env.NEXT_PUBLIC_AUDIO_API_URL = "https://audio.example/v1";
+  const overridden = await getStemSources(source, signal, () => {});
+  assert.equal(
+    overridden.batchUrl,
+    "https://audio.example/v1/scores/demo/audio?pan=center",
+  );
+});
+
 test("requests centered MP3s for individual tracks and batches", async (t) => {
   t.mock.method(globalThis, "fetch", async () =>
     Response.json({

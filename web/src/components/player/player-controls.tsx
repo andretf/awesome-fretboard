@@ -270,7 +270,11 @@ export function PlayerControls({
             <Icon name="reset" />
           </button>
           <button
-            className={`play-button ${loading || !ready ? "is-waiting" : ""}`}
+            className={`grid size-[45px] place-items-center rounded-full border shadow-[0_0_20px_#c0efa50c] ${
+              loading || !ready
+                ? "relative border-[#5f7d48] bg-[#2b3c23] text-accent disabled:opacity-100 after:absolute after:-inset-[5px] after:animate-score-spin after:rounded-full after:border-2 after:border-transparent after:border-t-accent after:border-r-[#c0efa566] motion-reduce:after:[animation-duration:3s]"
+                : "border-[#d5f7b7] bg-accent text-[#1d3019]"
+            }`}
             aria-label={playing ? "Pause" : "Play"}
             disabled={!available}
             onClick={togglePlayback}

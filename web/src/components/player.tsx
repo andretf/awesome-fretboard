@@ -641,6 +641,15 @@ export default function Player() {
             togglePlayback={togglePlayback}
             restart={() => apiRef.current?.stop()}
           />
+          <PlayerTimeline
+            playhead={playhead}
+            timeline={timeline}
+            speed={speed}
+            available={available}
+            ready={ready}
+            seek={seek}
+            seekTime={seekTime}
+          />
           <PlayerFretboard
             view={view}
             fretboardProps={fretboardProps}
@@ -660,15 +669,6 @@ export default function Player() {
             fallbackTuning={fallbackTuning}
             unmapped={unmapped}
             instrumentLabel={instrumentLabel}
-          />
-          <PlayerTimeline
-            playhead={playhead}
-            timeline={timeline}
-            speed={speed}
-            available={available}
-            ready={ready}
-            seek={seek}
-            seekTime={seekTime}
           />
           <div
             ref={scoreScroll}

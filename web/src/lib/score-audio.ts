@@ -1,11 +1,6 @@
 export type ScoreSource =
   { kind: "file"; file: File } | { kind: "alphaTex"; text: string };
 
-const scoresUrl =
-  (process.env.NEXT_PUBLIC_AUDIO_API_URL ?? "http://localhost:3001/v1")
-    .replace(/\/(?:audio\/render|scores)\/?$/, "")
-    .replace(/\/$/, "") + "/scores";
-
 type Manifest = {
   id: string;
   tracks: { index: number; durationMs: number }[];
@@ -40,6 +35,7 @@ async function fetchWithRetry(
 }
 
 async function upload(
+  scoresUrl: string,
   source: ScoreSource,
   signal: AbortSignal,
 ): Promise<Manifest> {
@@ -59,6 +55,7 @@ async function upload(
 }
 
 async function findScore(
+  scoresUrl: string,
   source: ScoreSource,
   signal: AbortSignal,
 ): Promise<Manifest> {
@@ -81,7 +78,7 @@ async function findScore(
     if (response.status !== 404)
       throw new Error(`Score lookup failed: ${response.status}`);
   }
-  return upload(source, signal);
+  return upload(scoresUrl, source, signal);
 }
 
 export async function getStemSources(
@@ -89,7 +86,15 @@ export async function getStemSources(
   signal: AbortSignal,
   progress: (loaded: number, total: number) => void,
 ) {
-  const score = await findScore(source, signal);
+  const apiUrl =
+    process.env.NEXT_PUBLIC_AUDIO_API_URL ??
+    (globalThis.location?.protocol === "https:"
+      ? "/v1"
+      : "http://localhost:3001/v1");
+  const scoresUrl =
+    apiUrl.replace(/\/(?:audio\/render|scores)\/?$/, "").replace(/\/$/, "") +
+    "/scores";
+  const score = await findScore(scoresUrl, source, signal);
   signal.throwIfAborted();
   progress(0, score.tracks.length);
   const scoreUrl = `${scoresUrl}/${score.id}`;

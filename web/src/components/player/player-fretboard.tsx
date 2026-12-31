@@ -86,11 +86,15 @@ export function PlayerFretboard({
           <Fretboard3D {...board} />
         )}
         {loading && (
-          <div className="score-loading" aria-hidden="true">
-            <div className="score-loading-strings">
+          <div
+            className="absolute inset-0 z-5 grid animate-score-fade-in place-items-center overflow-hidden bg-[radial-gradient(ellipse_at_center,#111b18f2_0%,#0c1411e6_70%)] backdrop-blur-[3px] motion-reduce:[animation-duration:3s]"
+            aria-hidden="true"
+          >
+            <div className="absolute inset-x-0 inset-y-[18%] flex flex-col justify-between">
               {Array.from({ length: 6 }, (_, i) => (
                 <span
                   key={i}
+                  className="block w-full origin-center animate-score-pluck bg-[linear-gradient(90deg,transparent,#c0efa5aa_20%,var(--color-accent)_50%,#c0efa5aa_80%,transparent)] opacity-55 shadow-[0_0_10px_#c0efa555] motion-reduce:[animation-duration:3s]"
                   style={{
                     animationDelay: `${i * 0.11}s`,
                     height: `${1 + i * 0.45}px`,
@@ -98,17 +102,19 @@ export function PlayerFretboard({
                 />
               ))}
             </div>
-            <div className="score-loading-card">
-              <span className="score-loading-eq">
-                <i />
-                <i />
-                <i />
-                <i />
-                <i />
+            <div className="relative flex min-w-[260px] flex-col items-center gap-2.5 rounded-[10px] border border-[#4b6a3a] bg-[#152117ee] px-9 pt-6 pb-5 text-center shadow-[0_0_0_6px_#c0efa50d,0_18px_50px_#000a,0_0_40px_#c0efa522]">
+              <span className="inline-flex h-[26px] items-end gap-1 *:block *:h-full *:w-[5px] *:origin-bottom *:animate-score-eq *:rounded-[1px] *:bg-accent motion-reduce:*:[animation-duration:3s]">
+                {["0s", "-0.6s", "-0.3s", "-0.7s", "-0.15s"].map((delay) => (
+                  <i key={delay} style={{ animationDelay: delay }} />
+                ))}
               </span>
-              <strong>Tuning up your score</strong>
-              <small>{loadingDetail}</small>
-              <span className="score-loading-bar" />
+              <strong className="text-[20px] font-semibold tracking-[0.3px] text-accent [text-shadow:0_0_18px_#c0efa566]">
+                Tuning up your score
+              </strong>
+              <small className="max-w-[280px] truncate text-[10px] tracking-[1.4px] text-[#8fa886] uppercase">
+                {loadingDetail}
+              </small>
+              <span className="relative mt-1.5 block h-[3px] w-full overflow-hidden rounded-xs bg-[#2a3a27] after:absolute after:inset-y-0 after:w-2/5 after:animate-score-slide after:rounded-xs after:bg-accent after:shadow-[0_0_10px_var(--color-accent)] motion-reduce:after:[animation-duration:3s]" />
             </div>
           </div>
         )}

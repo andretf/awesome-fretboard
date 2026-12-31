@@ -21,7 +21,7 @@ export function PlayerHeader({
         aria-label="Awesome Fretboard home"
       >
         <svg
-          className="brand-mark"
+          className="size-[34px] shrink-0"
           viewBox="0 0 64 64"
           role="img"
           aria-label="Awesome Fretboard"
@@ -48,7 +48,10 @@ export function PlayerHeader({
           <circle cx="32" cy="32" r="7" fill="#c0efa5" />
           <path d="M28.5 36.5l3.1-9h1.1l3.1 9h-2l-.6-2h-2.2l-.6 2h-1.9Zm3-3.6h1.3l-.6-2.2-.7 2.2Z" fill="#1d3019" />
         </svg>
-        Awesome Fretboard<span className="beta max-md:hidden">STUDIO</span>
+        Awesome Fretboard
+        <span className="ml-px rounded-[3px] border border-[#34412f] px-[5px] py-1 text-[8px] font-medium tracking-[1.4px] text-[#91a18e] max-md:hidden">
+          STUDIO
+        </span>
       </Link>
       <nav
         className="flex flex-1 items-stretch justify-between self-stretch text-xs max-md:hidden"

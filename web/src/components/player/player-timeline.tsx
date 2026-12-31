@@ -36,22 +36,14 @@ export function PlayerTimeline({
   );
   const timelineDuration = timeline.duration;
   const timelineTime = Math.min(position.time * speed, timelineDuration);
-  const rulerStep =
-    [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600].find(
-      (seconds) => timelineDuration / speed / 1000 / seconds <= 8,
-    ) ?? Math.ceil(timelineDuration / speed / 8000);
-  const rulerMarks = Array.from(
-    { length: Math.ceil(timelineDuration / speed / 1000 / rulerStep) },
-    (_, index) => index * rulerStep * 1000,
-  );
 
   return (
-    <div className="border-b border-border px-7 pb-6 max-md:px-4">
-      <div className="timeline">
+    <div className="border-b border-border px-7 pb-0 max-md:px-4">
+      <div className="flex items-start gap-[15px] font-[monospace] text-[10px]/[normal] text-[#91a38e] [--bar-pin-row:14px] [&>span]:pt-[calc(var(--bar-pin-row))]">
         <span>{formatTime(position.time)}</span>
-        <div className="timeline-track">
+        <div className="min-w-0 flex-1">
           <div
-            className="bar-shortcuts"
+            className="relative flex h-2 items-center"
             role="group"
             aria-label="Bars with notes"
           >
@@ -64,6 +56,7 @@ export function PlayerTimeline({
               return (
                 <button
                   key={bar.startTick}
+                  className="absolute bottom-0 grid h-2 w-1 p-0 text-[#8caa7f] outline-offset-0 before:h-(--bar-pin-row) before:w-[min(1px,100%)] before:rounded-xs before:bg-current not-disabled:hover:text-accent focus-visible:text-accent aria-[current=location]:text-accent aria-[current=location]:before:h-2"
                   disabled={!available}
                   aria-current={
                     position.tick >= bar.startTick &&
@@ -82,14 +75,18 @@ export function PlayerTimeline({
               );
             })}
             {ready && !timeline.bars.length && (
-              <span className="timeline-empty">No notes on this staff.</span>
+              <span className="text-muted">No notes on this staff.</span>
             )}
           </div>
-          <div className="timeline-scrubber">
-            <div className="timeline-activity" aria-hidden="true">
+          <div className="relative">
+            <div
+              className="relative h-6 overflow-hidden rounded-sm bg-[#0c1510] inset-shadow-[0_0_0_1px_#2c3b2d]"
+              aria-hidden="true"
+            >
               {timeline.activity.map((range) => (
                 <span
                   key={range.start}
+                  className="absolute inset-y-0 border-x border-[#82a66b55] bg-[#4a6940]"
                   style={{
                     left: `${(range.start / timelineDuration) * 100}%`,
                     width: `${((range.end - range.start) / timelineDuration) * 100}%`,
@@ -97,13 +94,14 @@ export function PlayerTimeline({
                 />
               ))}
               <div
-                className="timeline-progress"
+                className="absolute bottom-0 left-0 h-[3px] bg-accent"
                 style={{
                   width: `${timelineDuration ? (timelineTime / timelineDuration) * 100 : 0}%`,
                 }}
               />
             </div>
             <input
+              className="timeline-range absolute inset-x-0 top-0 m-0 h-[34px] w-full cursor-pointer appearance-none rounded-sm bg-transparent disabled:cursor-not-allowed"
               aria-label="Playback position"
               aria-valuetext={`${formatTime(position.time)} of ${formatTime(position.total)}`}
               type="range"
@@ -114,18 +112,6 @@ export function PlayerTimeline({
               onChange={(event) => seekTime(Number(event.target.value) / speed)}
               disabled={!available || !timelineDuration}
             />
-          </div>
-          <div className="timeline-ruler" aria-hidden="true">
-            {rulerMarks.map((time) => (
-              <span
-                key={time}
-                style={{
-                  left: `${((time * speed) / timelineDuration) * 100}%`,
-                }}
-              >
-                {formatTime(time)}
-              </span>
-            ))}
           </div>
         </div>
         <span>{formatTime(position.total)}</span>

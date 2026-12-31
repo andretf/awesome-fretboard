@@ -69,7 +69,7 @@ export default function Fretboard3D(props: FretboardProps) {
   const angle = command.view.angle;
   const applyPreset = (next: CameraAngle) => setCommand((current) => ({ view: CAMERA_PRESETS[next], id: current.id + 1 }));
   return (
-    <div className="scene-wrap">
+    <div className="relative h-[350px] overflow-hidden bg-[radial-gradient(ellipse_at_50%_38%,#1d2a21_0%,#111b18_58%,#0d1512_100%)] [@media(max-width:760px)]:h-80 [&_canvas]:touch-none">
       <div className="absolute right-6 top-4 z-10 flex gap-1.5 rounded-lg border border-[#35483c66] bg-[#101912a8] p-1 shadow-xl backdrop-blur-md max-md:right-4">
         {angle !== "player" && <button className="rounded border border-transparent bg-transparent px-2.5 py-2 text-[10px] text-[#b8cbb0] hover:border-[#4c6548] hover:bg-[#263527] hover:text-[#e1efda]" onClick={() => applyPreset("player")}>Player POV</button>}
         {angle !== "overhead" && <button className="rounded border border-transparent bg-transparent px-2.5 py-2 text-[10px] text-[#b8cbb0] hover:border-[#4c6548] hover:bg-[#263527] hover:text-[#e1efda]" onClick={() => applyPreset("overhead")}>Overhead</button>}

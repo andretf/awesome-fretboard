@@ -19,7 +19,7 @@ npm run start:dev
 ```sh
 cd web
 npm ci
-NEXT_PUBLIC_AUDIO_API_URL=/v1 npm run dev
+npm run dev
 ```
 
 In a third terminal, start the HTTPS proxy:
@@ -35,11 +35,9 @@ another terminal:
 caddy trust
 ```
 
-Open https://localhost:8443. Caddy serves the Next.js dev server over HTTPS
-and proxies `/v1` to the API. Browsers negotiate HTTP/2 with Caddy, which
-proxies to the Node API over HTTP/1.1. With `NEXT_PUBLIC_AUDIO_API_URL=/v1`,
-opening http://localhost:3000 instead bypasses Caddy and sends score
-uploads to Next.js, which returns `409 Server Action unavailable`.
+Open https://localhost:8443. The web app uses same-origin `/v1` on HTTPS,
+and Caddy proxies those requests to the API. Browsers negotiate HTTP/2 with
+Caddy, which proxies to the Node API over HTTP/1.1.
 
 `predev` and `prebuild` copy alphaTab's
 runtime, worker, fonts, soundfont, and licenses into the ignored
@@ -48,8 +46,10 @@ server-side. The API listens directly on http://localhost:3001. For **Virtual so
 `api/assets/Realistic_Soundfont_V2_Libre_V1.sf2` by default. Set
 `SF2_SOUNDFONT_PATH` to override this with an absolute path. Set
 `CORS_ORIGINS` to a comma-separated list of allowed web-app origins when
-deploying. Set `NEXT_PUBLIC_AUDIO_API_URL` in the web app to override the
-default `http://localhost:3001/v1` API base URL.
+deploying. Set `NEXT_PUBLIC_AUDIO_API_URL` before starting or building the web
+app to override its API base URL. Without an override, HTTPS uses `/v1` and
+direct HTTP development at http://localhost:3000 uses
+`http://localhost:3001/v1`.
 
 Virtual sounds uploads a score when it isn't already cached and streams one
 MP3 per track. Scores with more than six tracks share a connection so every
@@ -152,6 +152,10 @@ load. The browser may cache stem responses. Import only files you have rights
 to use.
 
 ## Verify
+
+Use Tailwind utilities in component `className` props for local styling. Keep
+shared theme and animation definitions, global defaults, and browser- or
+library-specific selectors in `globals.css`.
 
 The web app uses Prettier for formatting and Next.js ESLint rules for React and
 TypeScript. Run `npm run format` in `web` to format the source, or
